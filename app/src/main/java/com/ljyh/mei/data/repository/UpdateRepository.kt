@@ -173,18 +173,20 @@ class UpdateRepository @Inject constructor(
 
                 response.isSuccessful -> {
                     val dto = json.decodeFromString<ReleaseDto>(response.body.string())
-                    if (pickAsset(dto.assets) == null) {
+                    val snapshot = UpdateCache(
+                        fetchedAt = System.currentTimeMillis(),
+                        tag = dto.tag_name.orEmpty(),
+                        notes = dto.body.orEmpty().trim(),
+                        assets = dto.assets,
+                        etag = response.header("ETag").orEmpty(),
+                    )
+                    // 先确认能解出版本再落缓存，避免把没有 APK 的坏结果写进去。
+                    val release = snapshot.toAppRelease(cached = false)
+                    if (release == null) {
                         ApiOutcome.Failed("最新版本里没有可安装的 APK")
                     } else {
-                        val snapshot = UpdateCache(
-                            fetchedAt = System.currentTimeMillis(),
-                            tag = dto.tag_name.orEmpty(),
-                            notes = dto.body.orEmpty().trim(),
-                            assets = dto.assets,
-                            etag = response.header("ETag").orEmpty(),
-                        )
                         writeCache(snapshot)
-                        ApiOutcome.Ok(snapshot.toRelease(cached = false))
+                        ApiOutcome.Ok(release)
                     }
                 }
 
@@ -577,18 +579,22 @@ class UpdateRepository @Inject constructor(
     private fun cacheFile() = File(context.filesDir, "update-cache.json")
 
     private fun UpdateCache.toRelease(cached: Boolean): Resource<AppRelease> {
-        val asset = pickAsset(assets)
+        val release = toAppRelease(cached)
             ?: return Resource.Error("最新版本里没有可安装的 APK")
-        return Resource.Success(
-            AppRelease(
-                tag = tag,
-                versionName = tag.removePrefix("v").removePrefix("V"),
-                notes = notes,
-                assetName = asset.name,
-                downloadUrl = asset.browser_download_url,
-                sizeBytes = asset.size,
-                cachedAt = if (cached) fetchedAt else 0,
-            )
+        return Resource.Success(release)
+    }
+
+    /** 解不出版本（没有可用 APK）时返回 null。 */
+    private fun UpdateCache.toAppRelease(cached: Boolean): AppRelease? {
+        val asset = pickAsset(assets) ?: return null
+        return AppRelease(
+            tag = tag,
+            versionName = tag.removePrefix("v").removePrefix("V"),
+            notes = notes,
+            assetName = asset.name,
+            downloadUrl = asset.browser_download_url,
+            sizeBytes = asset.size,
+            cachedAt = if (cached) fetchedAt else 0,
         )
     }
 
