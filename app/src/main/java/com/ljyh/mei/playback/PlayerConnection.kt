@@ -15,7 +15,6 @@ import androidx.media3.common.Player.REPEAT_MODE_ONE
 import androidx.media3.common.Player.STATE_ENDED
 import androidx.media3.common.Timeline
 import androidx.media3.common.util.UnstableApi
-import com.ljyh.mei.constants.LoopPlaybackKey
 import com.ljyh.mei.data.model.domain.createPlaceholder
 import com.ljyh.mei.data.model.domain.metadata
 import com.ljyh.mei.data.model.domain.toMediaItem
@@ -29,8 +28,6 @@ import com.ljyh.mei.playback.queue.ListQueue
 import com.ljyh.mei.playback.queue.Queue
 import com.ljyh.mei.playback.queue.QueueSource
 import com.ljyh.mei.playback.queue.queueSource
-import com.ljyh.mei.utils.preferences.dataStore
-import com.ljyh.mei.utils.preferences.get
 import com.ljyh.mei.utils.log.reportException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -183,40 +180,40 @@ class PlayerConnection(
     }
 
     /**
-     * 切换播放模式
-     * 逻辑：列表循环 (REPEAT_ALL) -> 随机播放 (SHUFFLE) -> 单曲循环 (REPEAT_ONE) -> ...
+     * 切换播放模式，四态轮转：
+     * 列表循环 → 随机 → 单曲循环 → 顺序播放 → 列表循环。
+     *
+     * 之前这里用 `LoopPlaybackKey` 决定「列表」是 ALL 还是 OFF，但那个开关只在设置页
+     * 有默认值 true：DataStore 里没写过时读出来是 null，`null == true` 恒为 false。
+     * 于是「列表循环」永远落到 REPEAT_MODE_OFF，而 UI 又把 OFF 画成循环图标，
+     * 表现成「图标是循环、实际播完最后一首就停」。「播完停止」现在由独立的
+     * 顺序播放态承担，按钮上能看见，也就不再需要那个开关。
      */
     fun switchPlayMode() {
         // 基于当前的 UI 状态决定下一步
         // 注意：这里不需要返回 Int，因为操作完 Player 后，ExoPlayer 会回调 Listener，
         // Listener 会调用 updatePlayModeState() 更新 repeatMode Flow，
         // UI 观察 Flow 自动变化。这样才可靠。
-
-        val currentUiMode = PlayMode.fromInt(repeatMode.value) ?: PlayMode.REPEAT_MODE_ALL
-
-        // 判断用户是否开启了“列表循环”设置
-        // 如果开启：列表模式 = REPEAT_MODE_ALL
-        // 如果关闭：列表模式 = REPEAT_MODE_OFF (播完停止)
-        val shouldLoopAll = service.dataStore[LoopPlaybackKey] == true
-
-        when (currentUiMode) {
+        when (PlayMode.fromInt(repeatMode.value) ?: PlayMode.REPEAT_MODE_ALL) {
             PlayMode.REPEAT_MODE_ALL -> {
-                // 当前是列表 -> 切换到 随机
-                // 行为：开启随机，且通常随机模式下也是列表循环的
+                // 列表循环 → 随机：随机模式下同样整轮循环
                 service.setShuffleModeEnabled(true)
-                player.repeatMode = if (shouldLoopAll) REPEAT_MODE_ALL else REPEAT_MODE_OFF
+                player.repeatMode = REPEAT_MODE_ALL
             }
             PlayMode.SHUFFLE_MODE_ALL -> {
-                // 当前是随机 -> 切换到 单曲
-                // 行为：关闭随机，开启单曲循环
+                // 随机 → 单曲循环
                 service.setShuffleModeEnabled(false)
                 player.repeatMode = REPEAT_MODE_ONE
             }
             PlayMode.REPEAT_MODE_ONE -> {
-                // 当前是单曲 -> 切换到 列表
-                // 行为：关闭随机，开启列表循环(或不循环)
+                // 单曲循环 → 顺序播放：播完最后一首停止
                 service.setShuffleModeEnabled(false)
-                player.repeatMode = if (shouldLoopAll) REPEAT_MODE_ALL else REPEAT_MODE_OFF
+                player.repeatMode = REPEAT_MODE_OFF
+            }
+            PlayMode.REPEAT_MODE_OFF -> {
+                // 顺序播放 → 列表循环
+                service.setShuffleModeEnabled(false)
+                player.repeatMode = REPEAT_MODE_ALL
             }
         }
     }
@@ -287,13 +284,12 @@ class PlayerConnection(
             // 只要开了随机，UI 就显示随机图标
             repeatMode.value = PlayMode.SHUFFLE_MODE_ALL.mode
         } else {
-            // 没开随机，检查循环模式
-            if (pRepeat == REPEAT_MODE_ONE) {
-                repeatMode.value = PlayMode.REPEAT_MODE_ONE.mode
-            } else {
-                // 无论是 OFF 还是 ALL，UI 通常都显示为“列表循环”图标
-                // (除非你有专门的图标表示“播完停止”)
-                repeatMode.value = PlayMode.REPEAT_MODE_ALL.mode
+            // OFF 必须显示成「顺序播放」：把它画成循环图标，就会出现
+            // 「图标是循环、播完最后一首却停住」这种看不出原因的错位。
+            repeatMode.value = when (pRepeat) {
+                REPEAT_MODE_ONE -> PlayMode.REPEAT_MODE_ONE.mode
+                REPEAT_MODE_OFF -> PlayMode.REPEAT_MODE_OFF.mode
+                else -> PlayMode.REPEAT_MODE_ALL.mode
             }
         }
     }
@@ -315,6 +311,8 @@ class PlayerConnection(
 
 // 保持你的 Enum 不变
 enum class PlayMode(val mode: Int) {
+    /** 播完最后一首就停，不回到第一首。 */
+    REPEAT_MODE_OFF(0),
     REPEAT_MODE_ALL(2),
     REPEAT_MODE_ONE(1),
     SHUFFLE_MODE_ALL(3);

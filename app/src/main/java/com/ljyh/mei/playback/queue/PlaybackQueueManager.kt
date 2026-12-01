@@ -204,7 +204,13 @@ class PlaybackQueueManager(
                     com.ljyh.mei.di.repository.queueResumeKeyOf(queue.source)
                 )
                 val targetShuffle = remembered?.shuffle ?: startInShuffleMode
-                val targetRepeat = remembered?.repeat ?: Player.REPEAT_MODE_ALL
+                // 随机的语义是「打乱后整轮循环」：旧版本可能留下 shuffle=ON 配 repeat=OFF 的
+                // 组合，那种状态下放到随机末尾会突然停住，这里统一按 ALL 处理。
+                val targetRepeat = if (remembered == null || targetShuffle) {
+                    Player.REPEAT_MODE_ALL
+                } else {
+                    remembered.repeat
+                }
 
                 // 下面几步设置随机/循环会触发播放器回调，若不屏蔽，
                 // 切到 B 歌单的瞬间会把 A 歌单记住的模式改写成 B 的。

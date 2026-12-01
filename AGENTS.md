@@ -49,7 +49,7 @@
 - **播客播放保护**：`playback/source/PodcastTrackRegistry.kt` 记录播客歌曲 id（**SharedPreferences 持久化**，`AppContext.onCreate` 调 `install`）；`MediaUriProvider` 对命中项固定 `standard` 音质并跳过 LX／解灰兜底（否则会白等 15 秒）。普通歌曲在目标音质取不到地址时，会再降级试一次 `standard`。
 - **应用内更新**：`data/repository/UpdateRepository.kt` + `ui/screen/update/`，入口在 设置 → 检查更新；安装包下载到 `filesDir/updates`，经 `FileProvider`（authority `${applicationId}.fileprovider`）交给系统安装器；需要 `REQUEST_INSTALL_PACKAGES` 权限。Release 资源名由 `tools/ci/prepare-apks.py` 生成，格式 `Mei_<tag>_<abi>.apk`，更新逻辑按 ABI 匹配。
 - **歌词页控制栏**：`PreferenceKeys.LyricsControlsAutoHideKey`（默认 false）控制是否 3 秒自动收起；点击歌词区域不再切换控制栏，只有上下滑动歌词才切换显隐。
-- **发布**：`versionName` 与 tag 保持一致（当前 2.3.8 / versionCode 13）。推 `v*` 标签触发 `.github/workflows/main.yml` 出包，应用内更新读同一个 Releases 数据。
+- **发布**：`versionName` 与 tag 保持一致（当前 2.3.9 / versionCode 14）。推 `v*` 标签触发 `.github/workflows/main.yml` 出包，应用内更新读同一个 Releases 数据。
 
 ## v2.3.0 起：播客体验与播放记忆
 
@@ -173,3 +173,24 @@
 - **副标题**：`cardTrack(live, remembered)` 同上，专辑卡在没有曲名时用歌手名顶上（不再作为 `trailing` 拼在最后）。
 - **播客卡**大标题从电台名改为**集名**，`LibraryBannerCard(titleMaxLines = 2)` 走两行 + 按字数分档字号（≤32 字 15sp / ≤40 字 13sp / 更长 12sp）；副标题仍只有已听进度。
 - 2.3.7 写入的旧记录没有歌名，升级后第一次看到的非播放卡是「第 N 首」，播一次就好。
+
+## v2.3.9 起：播放模式四态，图标必须等于实际行为
+
+用户反馈「短歌单播完最后一首不回到第一首，图标明明标的是循环」。真实状态是 `REPEAT_MODE_OFF`，而 UI 把 OFF 画成了循环图标。
+
+### 根因链（改动前）
+
+1. `PlayerConnection.switchPlayMode` 用 `service.dataStore[LoopPlaybackKey] == true` 判断「列表」该给 ALL 还是 OFF。DataStore 没写过这个 key 时读出 `null`，`null == true` 得 `false`；而设置页用的是 `defaultValue = true`，界面上「循环播放」显示为开。两处默认值不一致。
+2. `updatePlayModeState` 把 OFF 和 ALL 都映射成 `PlayMode.REPEAT_MODE_ALL`，所以 OFF 显示成循环图标，没有任何视觉提示。
+3. 三个分支里凡是要设「列表」都用同一个 `shouldLoopAll`，它恒为 false —— 用户点按钮绕一圈也回不到 ALL，等于卡死在 OFF。
+4. 2.3.7 起 `PlayModeMemoryStore` 把这个 OFF 按歌单记下来，`playQueue` 每次入队都强制套用，该歌单就永久不循环。
+
+### 现在的规则
+
+- `PlayMode` 增加 `REPEAT_MODE_OFF(0)`，对应新图标 `ic_player_repeat_off`（列表 + 右箭头）。
+- `switchPlayMode` 四态轮转：列表循环 → 随机 → 单曲循环 → 顺序播放 → 列表循环。**不再读 `LoopPlaybackKey`**，「列表」恒定 `REPEAT_MODE_ALL`。
+- `updatePlayModeState` 如实映射：`REPEAT_MODE_OFF` → 顺序播放态。**不允许再把 OFF 画成循环图标。**
+- 设置页删除「循环播放」开关（语义已由第四态承担）；`LoopPlaybackKey` 常量保留但不再读取，仅兼容老设备残留。
+- `PlayModeSnapshot.shortLabel()`：ALL 说「列表循环」、OFF 说「顺序」，两者不再合并成一句「顺序」。
+- `playQueue` 对 `shuffle = true` 的旧记忆统一按 `REPEAT_MODE_ALL` 处理（随机的语义是打乱后整轮循环，不该在随机末尾停住）。
+- 已有的 OFF 记忆不迁移：升级后图标如实显示为「顺序」，用户点一下模式按钮即回到列表循环。

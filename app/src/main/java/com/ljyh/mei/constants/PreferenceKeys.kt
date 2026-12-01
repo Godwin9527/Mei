@@ -86,6 +86,11 @@ val AccompanimentLyricTextBoldKey = booleanPreferencesKey("accompanimentLyricTex
 val PhoneticLyricTextSizeKey = stringPreferencesKey("phoneticLyricTextSize")
 val PhoneticLyricTextBoldKey = booleanPreferencesKey("phoneticLyricTextBold")
 
+/**
+ * 已废弃：2.3.9 起「播完是否循环」由播放器上的四态模式（列表 / 随机 / 单曲 / 顺序）决定，
+ * 这个开关的默认值只在设置页有 true，DataStore 里没写过时读出来是 null，
+ * 曾是「图标循环、实际播完停止」的根因。常量保留只为兼容老设备上的残留偏好，不再读取。
+ */
 val LoopPlaybackKey = booleanPreferencesKey("loopPlayback")
 
 // 字号（单位 sp，0 表示沿用主题默认值）。

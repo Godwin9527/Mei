@@ -18,7 +18,6 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.HideSource
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.HighQuality
-import androidx.compose.material.icons.rounded.Loop
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.LightMode
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -41,7 +40,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.graphics.Color
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
-import com.ljyh.mei.constants.LoopPlaybackKey
 import com.ljyh.mei.constants.KeepPlayerScreenOnKey
 import com.ljyh.mei.constants.MusicQuality
 import com.ljyh.mei.constants.MusicQualityKey
@@ -84,10 +82,6 @@ fun PlaySettingScreen(
     val (usbExclusive) = rememberPreference(
         key = UsbExclusivePlaybackKey,
         defaultValue = false,
-    )
-    val (loopPlayback, onLoopPlaybackChange) = rememberPreference(
-        key = LoopPlaybackKey,
-        defaultValue = true
     )
     val (keepPlayerScreenOn, onKeepPlayerScreenOnChange) = rememberPreference(
         key = KeepPlayerScreenOnKey,
@@ -146,12 +140,6 @@ fun PlaySettingScreen(
                 )
             }
             PreferenceSection("播放行为") {
-                SwitchPreference(
-                    title = { Text("循环播放") },
-                    icon = { Icon(Icons.Rounded.Loop, null) },
-                    checked = loopPlayback,
-                    onCheckedChange = onLoopPlaybackChange
-                )
                 SwitchPreference(
                     title = { Text("歌曲过渡") },
                     description = if (usbExclusive) "USB 独占播放时不可用" else "仅在节奏匹配时衔接；同专辑与不匹配的歌曲自然结束",

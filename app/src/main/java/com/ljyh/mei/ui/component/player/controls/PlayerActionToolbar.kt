@@ -88,6 +88,7 @@ internal fun PlayerActionRow(
                     val icon = when (playMode) {
                         PlayMode.REPEAT_MODE_ONE -> R.drawable.ic_player_repeat_one
                         PlayMode.REPEAT_MODE_ALL -> R.drawable.ic_player_repeat
+                        PlayMode.REPEAT_MODE_OFF -> R.drawable.ic_player_repeat_off
                         PlayMode.SHUFFLE_MODE_ALL -> R.drawable.ic_player_shuffle
                     }
                     AnimatedContent(icon, label = "PlayModeIcon") { target ->

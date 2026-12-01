@@ -116,12 +116,16 @@ class PlayModeMemoryStore @Inject constructor(
 }
 
 /**
- * 卡片副标题用的简短文案。三态合成一句，不暴露「随机 + 单曲」这种少见组合。
+ * 卡片副标题用的简短文案。四态各给一句，不暴露「随机 + 单曲」这种少见组合。
+ *
+ * 注意 ALL 和 OFF 必须分开说：以前两者都叫「顺序」，卡片上写着「顺序」、
+ * 播放器图标却是循环，反而把「播完停止」这件事藏了起来。
  */
 fun PlayModeSnapshot.shortLabel(): String = when {
     shuffle -> "随机"
     repeat == Player.REPEAT_MODE_ONE -> "单曲循环"
-    else -> "顺序"
+    repeat == Player.REPEAT_MODE_OFF -> "顺序"
+    else -> "列表循环"
 }
 
 private val playModeJson = Json { ignoreUnknownKeys = true; encodeDefaults = true }
