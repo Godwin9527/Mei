@@ -91,6 +91,14 @@ class UpdateRepository @Inject constructor(
         .readTimeout(6, TimeUnit.SECONDS)
         .build()
 
+    /** 只看 `Location` 不跟随，用来从网页跳转里取版本号。 */
+    private val redirectClient = client.newBuilder()
+        .followRedirects(false)
+        .followSslRedirects(false)
+        .connectTimeout(8, TimeUnit.SECONDS)
+        .readTimeout(8, TimeUnit.SECONDS)
+        .build()
+
     val currentVersion: String get() = BuildConfig.VERSION_NAME
 
     // ---------------------------------------------------------------- 查询版本
@@ -109,39 +117,137 @@ class UpdateRepository @Inject constructor(
             if (usable) return@withContext cache.toRelease(cached = true)
         }
 
-        try {
-            val request = Request.Builder()
-                .url("$API_BASE/repos/$OWNER/$REPO/releases/latest")
-                .header("Accept", "application/vnd.github+json")
-                .header("User-Agent", USER_AGENT)
-                .build()
-            client.newCall(request).execute().use { response ->
-                if (!response.isSuccessful) {
-                    return@withContext Resource.Error(describeHttpError(response))
+        var apiError: String? = null
+        when (val outcome = queryApi(cache)) {
+            is ApiOutcome.Ok -> return@withContext Resource.Success(outcome.release)
+
+            // 304：内容没变，顺便把缓存时间刷新，之后 10 分钟内不用再打接口。
+            ApiOutcome.NotModified -> {
+                val fresh = cache?.takeIf { it.tag.isNotBlank() }
+                if (fresh != null) {
+                    writeCache(fresh.copy(fetchedAt = System.currentTimeMillis()))
+                    return@withContext fresh.toRelease(cached = true)
                 }
-                val dto = json.decodeFromString<ReleaseDto>(response.body.string())
-                if (pickAsset(dto.assets) == null) {
-                    return@withContext Resource.Error("最新版本里没有可安装的 APK")
-                }
-                val snapshot = UpdateCache(
-                    fetchedAt = System.currentTimeMillis(),
-                    tag = dto.tag_name.orEmpty(),
-                    notes = dto.body.orEmpty().trim(),
-                    assets = dto.assets,
-                )
-                writeCache(snapshot)
-                snapshot.toRelease(cached = false)
             }
-        } catch (cancelled: CancellationException) {
-            throw cancelled
-        } catch (e: Exception) {
-            Timber.tag(TAG).w("Check failed: %s", e.javaClass.simpleName)
-            // 查询失败但有缓存时退回缓存，至少让用户看到上次的结果。
-            if (cache != null && cache.tag.isNotBlank()) {
-                return@withContext cache.toRelease(cached = true)
-            }
-            Resource.Error("检查更新失败，请检查网络")
+
+            is ApiOutcome.Failed -> apiError = outcome.message
         }
+
+        // 接口不可用（额度用完、超时、被墙）时改走网页跳转：读 releases/latest 的 302
+        // Location 拿 tag，这条请求打的是 github.com 页面而不是 API，不占那 60 次额度。
+        val tag = fetchLatestTagViaRedirect()
+        if (!tag.isNullOrBlank()) {
+            Timber.tag(TAG).i("api unavailable, fallback to web redirect: %s", tag)
+            return@withContext Resource.Success(releaseFromTag(tag, cache))
+        }
+
+        // 查询失败但有缓存时退回缓存，至少让用户看到上次的结果。
+        if (cache != null && cache.tag.isNotBlank()) {
+            return@withContext cache.toRelease(cached = true)
+        }
+        Resource.Error(apiError?.takeIf { it.isNotBlank() } ?: "检查更新失败，请检查网络")
+    }
+
+    private sealed interface ApiOutcome {
+        data class Ok(val release: AppRelease) : ApiOutcome
+        data object NotModified : ApiOutcome
+        /** [message] 为空表示网络层异常，不是接口明确拒绝。 */
+        data class Failed(val message: String) : ApiOutcome
+    }
+
+    /**
+     * 打 API 查最新版本。带 `If-None-Match`：命中缓存时 GitHub 返回 304，而 304
+     * **不计入额度**，所以除第一次外基本不耗那 60 次。
+     */
+    private fun queryApi(cache: UpdateCache?): ApiOutcome = try {
+        val builder = Request.Builder()
+            .url("$API_BASE/repos/$OWNER/$REPO/releases/latest")
+            .header("Accept", "application/vnd.github+json")
+            .header("User-Agent", USER_AGENT)
+        if (cache != null && cache.tag.isNotBlank() && cache.etag.isNotBlank()) {
+            builder.header("If-None-Match", cache.etag)
+        }
+        client.newCall(builder.build()).execute().use { response ->
+            when {
+                response.code == 304 -> ApiOutcome.NotModified
+
+                response.isSuccessful -> {
+                    val dto = json.decodeFromString<ReleaseDto>(response.body.string())
+                    if (pickAsset(dto.assets) == null) {
+                        ApiOutcome.Failed("最新版本里没有可安装的 APK")
+                    } else {
+                        val snapshot = UpdateCache(
+                            fetchedAt = System.currentTimeMillis(),
+                            tag = dto.tag_name.orEmpty(),
+                            notes = dto.body.orEmpty().trim(),
+                            assets = dto.assets,
+                            etag = response.header("ETag").orEmpty(),
+                        )
+                        writeCache(snapshot)
+                        ApiOutcome.Ok(snapshot.toRelease(cached = false))
+                    }
+                }
+
+                else -> ApiOutcome.Failed(describeHttpError(response))
+            }
+        }
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (e: Exception) {
+        Timber.tag(TAG).w("Check failed: %s", e.javaClass.simpleName)
+        ApiOutcome.Failed("")
+    }
+
+    /**
+     * 不带 API 取最新 tag：`releases/latest` 会 302 到 `/releases/tag/<tag>`，
+     * 关掉自动跟随重定向，直接从 `Location` 里抓。
+     *
+     * 镜像会返回相对路径（`/https://github.com/.../releases/tag/v2.3.9`），
+     * 所以只用正则匹配 `/releases/tag/` 之后的一段，不依赖完整 URL 形状。
+     */
+    private fun fetchLatestTagViaRedirect(): String? {
+        val webUrl = "https://github.com/$OWNER/$REPO/releases/latest"
+        val candidates = listOf(webUrl) + MIRRORS.map { it.prefix + webUrl }
+        for (url in candidates) {
+            val tag = runCatching {
+                val request = Request.Builder()
+                    .url(url)
+                    .header("User-Agent", USER_AGENT)
+                    .build()
+                redirectClient.newCall(request).execute().use { response ->
+                    val location = response.header("Location") ?: ""
+                    TAG_IN_LOCATION.find(location)?.groupValues?.getOrNull(1)
+                }
+            }.getOrNull()
+            if (!tag.isNullOrBlank()) return tag
+        }
+        return null
+    }
+
+    /**
+     * 用网页拿到的 tag 拼一个发布信息。资产名由发布脚本固定成
+     * `Mei_<tag>_<abi>.apk`，下载地址也是确定路径，所以不需要接口。
+     * 拿不到体积（[AppRelease.sizeBytes] = 0），进度改用响应头的内容长度。
+     */
+    private fun releaseFromTag(tag: String, cache: UpdateCache?): AppRelease {
+        val assetName = assetNameForAbi(tag)
+        return AppRelease(
+            tag = tag,
+            versionName = tag.removePrefix("v").removePrefix("V"),
+            notes = cache?.takeIf { it.tag == tag }?.notes.orEmpty(),
+            assetName = assetName,
+            downloadUrl = "https://github.com/$OWNER/$REPO/releases/download/$tag/$assetName",
+            sizeBytes = 0,
+        )
+    }
+
+    private fun assetNameForAbi(tag: String): String {
+        val abi = when {
+            Build.SUPPORTED_ABIS.any { it == "arm64-v8a" } -> "arm64-v8a"
+            Build.SUPPORTED_ABIS.any { it == "x86_64" } -> "x86_64"
+            else -> "arm64-v8a"
+        }
+        return "Mei_${tag}_$abi.apk"
     }
 
     /** 把 HTTP 状态码翻译成用户能照着做的提示。 */
@@ -152,7 +258,9 @@ class UpdateRepository @Inject constructor(
             if (resetSeconds != null || remaining == "0") {
                 val resetAt = (resetSeconds ?: 0L) * 1000
                 if (resetAt > System.currentTimeMillis()) {
-                    "GitHub 接口额度已用完（每小时 60 次），${formatClock(resetAt)} 后可重试"
+                    // 额度按「出口 IP」算，同一 WiFi / 运营商 NAT 下的设备共用，所以时长这样说。
+                    "GitHub 接口额度已用完（未登录 60 次/小时，同一网络下的设备共用），" +
+                        "${formatClock(resetAt)} 后可重试，也可以直接打开下载页"
                 } else {
                     "GitHub 接口额度刚刚恢复，请再试一次"
                 }
@@ -218,7 +326,9 @@ class UpdateRepository @Inject constructor(
                 Timber.tag(TAG).i("download #%d/%d via %s", index + 1, sources.size, source.label)
                 when (val attempt = trySource(source, part, release, index, sources.size, onProgress)) {
                     TryResult.Done -> {
-                        if (!isComplete(part, release.sizeBytes)) {
+                        // 体积未知（网页兜底路径）时不做等值校验，完整性已由 trySource
+                        // 用响应头的内容长度把关。
+                        if (release.sizeBytes > 0 && !isComplete(part, release.sizeBytes)) {
                             lastError = "下载不完整（${part.length()} / ${release.sizeBytes} 字节）"
                             return@forEachIndexed
                         }
@@ -433,8 +543,12 @@ class UpdateRepository @Inject constructor(
         }
     }
 
+    /**
+     * 只在知道应得体积时判定「已下完」。体积未知（网页兜底路径）一律返回 false，
+     * 免得把半截 `.part` 当成完整包改名去安装。
+     */
     private fun isComplete(file: File, expected: Long): Boolean =
-        file.exists() && file.length() > 0 && (expected <= 0 || file.length() == expected)
+        expected > 0 && file.exists() && file.length() == expected
 
     /** 只有下载成功后才清理历史安装包，避免把还能续传的 `.part` 顺手删掉。 */
     private fun cleanupOldPackages(dir: File, keep: File) {
@@ -493,6 +607,21 @@ class UpdateRepository @Inject constructor(
         }.onFailure { Timber.tag(TAG).w("Cannot open install settings") }
     }
 
+    /**
+     * 额度用完、又不想等的时候的退路：直接把 Releases 页面甩给浏览器。
+     * 页面上的下载链接不经过 API，不受那 60 次限制。
+     */
+    fun openReleasePage() {
+        runCatching {
+            context.startActivity(
+                Intent(
+                    Intent.ACTION_VIEW,
+                    Uri.parse("https://github.com/$OWNER/$REPO/releases/latest"),
+                ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            )
+        }.onFailure { Timber.tag(TAG).w(it, "Cannot open release page") }
+    }
+
     /** 调起系统安装器。Android 不允许普通应用静默安装，最后一次确认必须由用户点。 */
     fun installApk(file: File): Boolean = runCatching {
         val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
@@ -529,6 +658,12 @@ class UpdateRepository @Inject constructor(
         /** 查询结果缓存 10 分钟；手动重查的最小间隔 30 秒。 */
         private const val CACHE_TTL_MS = 10 * 60 * 1000L
         private const val MIN_FORCE_INTERVAL_MS = 30 * 1000L
+
+        /**
+         * 从重定向地址里抠 tag。镜像会给出相对路径
+         * （`/https://github.com/.../releases/tag/v2.3.9`），所以只认 `/releases/tag/` 之后那段。
+         */
+        private val TAG_IN_LOCATION = Regex("""/releases/tag/([^/?#\s"']+)""")
 
         /**
          * 公共加速反代。都是社区服务，随时可能失效，所以顺序由探测决定、
@@ -575,4 +710,6 @@ private data class UpdateCache(
     val tag: String = "",
     val notes: String = "",
     val assets: List<ReleaseAssetDto> = emptyList(),
+    /** 上次成功查询的 `ETag`，用来做条件请求换 304（不计额度）。 */
+    val etag: String = "",
 )

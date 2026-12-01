@@ -49,7 +49,7 @@
 - **播客播放保护**：`playback/source/PodcastTrackRegistry.kt` 记录播客歌曲 id（**SharedPreferences 持久化**，`AppContext.onCreate` 调 `install`）；`MediaUriProvider` 对命中项固定 `standard` 音质并跳过 LX／解灰兜底（否则会白等 15 秒）。普通歌曲在目标音质取不到地址时，会再降级试一次 `standard`。
 - **应用内更新**：`data/repository/UpdateRepository.kt` + `ui/screen/update/`，入口在 设置 → 检查更新；安装包下载到 `filesDir/updates`，经 `FileProvider`（authority `${applicationId}.fileprovider`）交给系统安装器；需要 `REQUEST_INSTALL_PACKAGES` 权限。Release 资源名由 `tools/ci/prepare-apks.py` 生成，格式 `Mei_<tag>_<abi>.apk`，更新逻辑按 ABI 匹配。
 - **歌词页控制栏**：`PreferenceKeys.LyricsControlsAutoHideKey`（默认 false）控制是否 3 秒自动收起；点击歌词区域不再切换控制栏，只有上下滑动歌词才切换显隐。
-- **发布**：`versionName` 与 tag 保持一致（当前 2.3.9 / versionCode 14）。推 `v*` 标签触发 `.github/workflows/main.yml` 出包，应用内更新读同一个 Releases 数据。
+- **发布**：`versionName` 与 tag 保持一致（当前 2.3.10 / versionCode 15）。推 `v*` 标签触发 `.github/workflows/main.yml` 出包，应用内更新读同一个 Releases 数据。
 
 ## v2.3.0 起：播客体验与播放记忆
 
@@ -194,3 +194,23 @@
 - `PlayModeSnapshot.shortLabel()`：ALL 说「列表循环」、OFF 说「顺序」，两者不再合并成一句「顺序」。
 - `playQueue` 对 `shuffle = true` 的旧记忆统一按 `REPEAT_MODE_ALL` 处理（随机的语义是打乱后整轮循环，不该在随机末尾停住）。
 - 已有的 OFF 记忆不迁移：升级后图标如实显示为「顺序」，用户点一下模式按钮即回到列表循环。
+
+## v2.3.10 起：查更新不再吊死在 GitHub 接口额度上
+
+用户反馈「重新检查更新」报「接口额度已用完，16:22 后可重试」，且等待后提示时间没有提前。排查结论：提示里的时间是 403 响应 `X-RateLimit-Reset` 的绝对时刻，属于**出口 IP 的窗口**（未登录 60 次/小时/IP，同一 WiFi 或运营商 NAT 下的设备共用），不是倒计时，重试也不会让它提前。
+
+### 三条通路（`UpdateRepository`）
+
+1. **API 条件请求**：成功一次后把 `ETag` 存进 `update-cache.json`，之后带 `If-None-Match`；命中返回 304，**304 不计入额度**，所以稳态下基本不耗配额。
+2. **网页 302 兜底**：`https://github.com/OWNER/REPO/releases/latest` 关掉自动跟随重定向，从 `Location` 里正则抓 `/releases/tag/<tag>`。打的是 github.com 页面而不是 API，**不占 60 次额度**；镜像 `ghfast.top` 返回相对路径（`/https://github.com/.../releases/tag/v2.3.9`），所以正则只认 `/releases/tag/` 之后那段。
+3. **人工出口**：两条都失败时错误提示里带「打开下载页」按钮，直接跳 Releases 页面。
+
+### 兜底路径的代价
+
+- 资产名靠发布脚本的固定命名反推：`Mei_<tag>_<abi>.apk`（`tools/ci/prepare-apks.py --name "Mei_${RELEASE_TAG}"`）。**改命名规则必须同步改 `assetNameForAbi`**，否则兜底路径会 404。
+- 拿不到资产体积（`sizeBytes = 0`），进度改用响应头 content-length；因此 `isComplete()` 增加了 `expected > 0` 前置条件，**体积未知时绝不把 `.part` 当完整包改名安装**，完整性只由 `trySource` 的 content-length 校验兜住。
+- 拿不到更新说明：只有 tag 与缓存一致时才复用缓存里的 notes，否则留空。
+
+### 排查线索
+
+同一条 403 在不同时间显示不同钟点，通常是出口 IP 变了（切蜂窝、飞行模式重连、运营商重新分配），新 IP 有它自己的窗口；如果是同一个 IP，窗口内该数字不会变，只是用户容易当成倒计时。

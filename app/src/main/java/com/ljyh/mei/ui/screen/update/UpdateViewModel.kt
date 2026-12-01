@@ -92,6 +92,9 @@ class UpdateViewModel @Inject constructor(
 
     fun openInstallPermissionSetting() = repository.openInstallPermissionSetting()
 
+    /** 接口额度用完时的退路：直接在浏览器打开 Releases 页面。 */
+    fun openReleasePage() = repository.openReleasePage()
+
     /** 返回 false 表示系统安装器没起来。 */
     fun install(): Boolean {
         val file = _state.value.downloadedFile ?: return false

@@ -105,11 +105,19 @@ fun UpdateScreen(viewModel: UpdateViewModel = hiltViewModel()) {
                             }
                         }
 
-                        state.error != null -> Text(
-                            state.error.orEmpty(),
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.error,
-                        )
+                        state.error != null -> Column(
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Text(
+                                state.error.orEmpty(),
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.error,
+                            )
+                            // 接口额度用完时给一条不经过 API 的路，别让人只能干等到点。
+                            TextButton(onClick = { viewModel.openReleasePage() }) {
+                                Text("打开下载页")
+                            }
+                        }
                     }
                 }
             }
