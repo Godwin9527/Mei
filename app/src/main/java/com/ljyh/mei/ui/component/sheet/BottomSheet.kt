@@ -241,7 +241,7 @@ fun BottomSheet(
                 )
                 .playerContainerViewport(expansionFrame, hostSize)
         ) {
-            if (!state.isCollapsed && !state.isDismissed) {
+            if (state.isOpen) {
                 BackHandler(onBack = state::collapseSoft)
             }
 
@@ -397,6 +397,18 @@ class BottomSheetState(
 
     val isExpanded by derivedStateOf {
         isAt(BottomSheetValue.Expanded)
+    }
+
+    /**
+     * 播放页是否处于「非迷你态」。
+     *
+     * 返回手势必须看意图态：展开动画刚起步时 offset 还贴着收起锚点，
+     * [isCollapsed] 的像素判定会认为播放页仍是收起的，那一刻没有任何
+     * back 回调可拦，事件会落到 Activity 直接 finish。
+     */
+    val isOpen by derivedStateOf {
+        isTargetExpanded ||
+            (!isAt(BottomSheetValue.Collapsed) && !isAt(BottomSheetValue.Dismissed))
     }
 
     val isTargetExpanded: Boolean

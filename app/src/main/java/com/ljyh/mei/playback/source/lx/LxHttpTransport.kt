@@ -13,6 +13,11 @@ import kotlin.coroutines.resumeWithException
 
 /** Deliberately independent of authenticated application clients and cookie stores. */
 class LxHttpTransport(private val client: OkHttpClient = anonymousClient) : AutoCloseable {
+    /**
+     * 上限只影响单次请求的 timeout，用来压缩脚本初始化阶段的后台探测请求。
+     * 初始化结束后恢复默认值，正常解析不受影响。
+     */
+    @Volatile var requestTimeoutCapMillis: Long = MAX_REQUEST_TIMEOUT_MILLIS
     private val calls = ConcurrentHashMap<String, Call>()
     private val cancelled = ConcurrentHashMap.newKeySet<String>()
 
@@ -43,7 +48,8 @@ class LxHttpTransport(private val client: OkHttpClient = anonymousClient) : Auto
             else -> null
         }
         val call = client.newCall(builder.method(method, body).build())
-        call.timeout().timeout(options.long("timeout", 8_000).coerceIn(1, 10_000), TimeUnit.MILLISECONDS)
+        val cap = requestTimeoutCapMillis.coerceIn(1, MAX_REQUEST_TIMEOUT_MILLIS)
+        call.timeout().timeout(options.long("timeout", 8_000).coerceIn(1, cap), TimeUnit.MILLISECONDS)
         synchronized(calls) {
             require(calls.size < 16) { "Too many concurrent requests" }
             calls[id] = call
@@ -86,6 +92,7 @@ class LxHttpTransport(private val client: OkHttpClient = anonymousClient) : Auto
     override fun close() { calls.values.forEach(Call::cancel); calls.clear(); cancelled.clear() }
     companion object {
         private const val MAX_BODY = 2L * 1024 * 1024
+        internal const val MAX_REQUEST_TIMEOUT_MILLIS = 10_000L
         private val anonymousClient = OkHttpClient.Builder().connectTimeout(5, TimeUnit.SECONDS)
             .readTimeout(8, TimeUnit.SECONDS).callTimeout(10, TimeUnit.SECONDS).build()
     }

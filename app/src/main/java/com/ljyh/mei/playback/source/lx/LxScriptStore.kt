@@ -38,7 +38,15 @@ class LxScriptStore @Inject constructor(
     val status = _status.asStateFlow()
     suspend fun snapshot(): List<LxScript> = scripts.first()
     fun status(id: String, message: String) { _status.update { it + (id to message) } }
-    fun runtime(): LxRuntime = LxRuntime(context.assets.open("lx/preload.js").bufferedReader().use { it.readText() })
+    /**
+     * 运行时必须是单例：它内部按脚本缓存已初始化的 QuickJS 实例，
+     * 每次 new 一个就等于把缓存丢掉，导入/播放又要重跑一遍初始化。
+     */
+    private val runtimeInstance by lazy {
+        LxRuntime(context.assets.open("lx/preload.js").bufferedReader().use { it.readText() })
+    }
+
+    fun runtime(): LxRuntime = runtimeInstance
 
     suspend fun import(uri: Uri): LxScript = withContext(Dispatchers.IO) {
         val bytes = context.contentResolver.openInputStream(uri)?.use { it.readLimited(MAX_SCRIPT_BYTES + 1) }

@@ -2,9 +2,9 @@
 (() => {
   'use strict';
   const http = globalThis.__meiHttp, cancel = globalThis.__meiCancel;
-  const nativeCrypto = globalThis.__meiCrypto, delay = globalThis.__meiDelay, clearTimer = globalThis.__meiClearTimer;
+  const nativeCrypto = globalThis.__meiCrypto, schedule = globalThis.__meiSchedule, clearTimer = globalThis.__meiClearTimer;
   delete globalThis.__meiHttp; delete globalThis.__meiCancel;
-  delete globalThis.__meiCrypto; delete globalThis.__meiDelay; delete globalThis.__meiClearTimer;
+  delete globalThis.__meiCrypto; delete globalThis.__meiSchedule; delete globalThis.__meiClearTimer;
   const codec = data => JSON.parse(nativeCrypto(JSON.stringify(data)));
   const bytes = value => typeof value === 'string' ? codec({op:'from', value, format:'utf8'}) : Array.from(value || []);
   const buffer = {
@@ -17,17 +17,24 @@
   let nextId = 0, inited = false, handler, capabilities, scriptInfo, alerted = false;
   const results = new Map();
   const events = Object.freeze({inited:'inited', request:'request', updateAlert:'updateAlert'});
+  /**
+   * Timers are handed to the host and fired back through __meiHost.fireTimer.
+   * They must not be modelled as pending async calls: the host's evaluate() waits
+   * for every pending native call, so a script that keeps a long polling timer
+   * would otherwise never finish initialising.
+   */
   globalThis.setTimeout = (fn, timeout = 0, ...args) => {
     if (typeof fn !== 'function') throw new TypeError('Callback must be a function');
     if (timers.size >= 64) throw new Error('Too many timers');
     const id = String(++nextId);
-    timers.set(id, true);
-    delay(id, Math.max(0, Number(timeout) || 0)).then(() => {
-      if (timers.delete(id)) fn(...args);
-    });
+    timers.set(id, {fn, args});
+    schedule(id, Math.max(0, Number(timeout) || 0));
     return id;
   };
-  globalThis.clearTimeout = id => { if (timers.delete(String(id))) clearTimer(String(id)); };
+  globalThis.clearTimeout = id => {
+    const key = String(id);
+    if (timers.delete(key)) clearTimer(key);
+  };
   globalThis.console = Object.freeze({log(){}, info(){}, warn(){}, error(){}, debug(){}});
   const lx = {
     version:'2.0.0', env:'mobile', EVENT_NAMES:events,
@@ -76,6 +83,14 @@
   Object.defineProperty(globalThis, 'lx', {value:Object.freeze(lx), writable:false, configurable:false});
   Object.defineProperty(globalThis, '__meiHost', {value:Object.freeze({
     setup(info) { if (scriptInfo) throw new Error('Already set up'); scriptInfo = Object.freeze(info); },
+    /** Host-driven timer callback. Runs inside an explicit evaluate() so errors are contained. */
+    fireTimer(id) {
+      const key = String(id);
+      const timer = timers.get(key);
+      if (!timer) return;
+      timers.delete(key);
+      timer.fn.apply(null, timer.args);
+    },
     capabilities() {
       if (!inited) throw new Error('Script did not initialize');
       return JSON.stringify(capabilities);

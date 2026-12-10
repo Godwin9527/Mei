@@ -1,5 +1,6 @@
 package com.ljyh.mei.ui.app
 
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
@@ -61,6 +62,7 @@ import com.ljyh.mei.ui.local.LocalPlayerAwareWindowInsets
 import com.ljyh.mei.ui.motion.PlayerMotionSpec
 import com.ljyh.mei.ui.motion.PageNavigationMotion
 import com.ljyh.mei.ui.screen.Screen
+import com.ljyh.mei.ui.screen.Index
 import com.ljyh.mei.ui.screen.search.SearchType
 import com.ljyh.mei.ui.component.glass.LocalMeiGlassEnabled
 import com.ljyh.mei.ui.component.glass.LocalMeiHazeState
@@ -122,6 +124,17 @@ internal fun PhoneApp(appState: MeiAppState, pageMotion: PageNavigationMotion) {
             savedAnchor = appState.playerSheetAnchor,
         )
         var navigationExpanded by rememberSaveable { mutableStateOf(true) }
+
+        // 播放页是铺在页面上的 sheet，不在导航栈里：sheet 内部一旦没拦住，
+        // 返回事件会直接落到 Activity 被 finish。这里按
+        // 「收起播放页 → 回推荐首页 → 交给系统」的顺序兜一层。
+        val playerOpen = playerBottomSheetState.isOpen
+        val onMainTab = shellState.isMainDestination
+        BackHandler(enabled = playerOpen || (onMainTab && route != Screen.Home.route)) {
+            if (playerOpen) playerBottomSheetState.collapseSoft()
+            else appState.selectMainDestination(Index.Home)
+        }
+
         val compactNavigationProgress by animateFloatAsState(
             targetValue = if (sideBar || alwaysExpandMiniPlayer || navigationExpanded) 0f else 1f,
             animationSpec = spring(stiffness = Spring.StiffnessMediumLow),

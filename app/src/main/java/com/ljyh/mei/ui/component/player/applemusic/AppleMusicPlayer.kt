@@ -206,7 +206,8 @@ fun AppleMusicPlayer(
             readyPortraitKey = null
         }
     }
-    BackHandler(enabled = state.isExpanded && detailsVisible) {
+    // 二级面板（歌词 / 评论 / 队列）先退回封面页，再交给外层收起播放页。
+    BackHandler(enabled = state.isOpen && detailsVisible) {
         overlayHandler.showLyrics()
     }
 

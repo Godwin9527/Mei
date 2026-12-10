@@ -49,7 +49,7 @@
 - **播客播放保护**：`playback/source/PodcastTrackRegistry.kt` 记录播客歌曲 id（**SharedPreferences 持久化**，`AppContext.onCreate` 调 `install`）；`MediaUriProvider` 对命中项固定 `standard` 音质并跳过 LX／解灰兜底（否则会白等 15 秒）。普通歌曲在目标音质取不到地址时，会再降级试一次 `standard`。
 - **应用内更新**：`data/repository/UpdateRepository.kt` + `ui/screen/update/`，入口在 设置 → 检查更新；安装包下载到 `filesDir/updates`，经 `FileProvider`（authority `${applicationId}.fileprovider`）交给系统安装器；需要 `REQUEST_INSTALL_PACKAGES` 权限。Release 资源名由 `tools/ci/prepare-apks.py` 生成，格式 `Mei_<tag>_<abi>.apk`，更新逻辑按 ABI 匹配。
 - **歌词页控制栏**：`PreferenceKeys.LyricsControlsAutoHideKey`（默认 false）控制是否 3 秒自动收起；点击歌词区域不再切换控制栏，只有上下滑动歌词才切换显隐。
-- **发布**：`versionName` 与 tag 保持一致（当前 2.3.10 / versionCode 15）。推 `v*` 标签触发 `.github/workflows/main.yml` 出包，应用内更新读同一个 Releases 数据。
+- **发布**：`versionName` 与 tag 保持一致（当前 2.3.11 / versionCode 16）。推 `v*` 标签触发 `.github/workflows/main.yml` 出包，应用内更新读同一个 Releases 数据。
 
 ## v2.3.0 起：播客体验与播放记忆
 
@@ -214,3 +214,38 @@
 ### 排查线索
 
 同一条 403 在不同时间显示不同钟点，通常是出口 IP 变了（切蜂窝、飞行模式重连、运营商重新分配），新 IP 有它自己的窗口；如果是同一个 IP，窗口内该数字不会变，只是用户容易当成倒计时。
+
+## v2.3.11 起：返回手势与脚本宿主
+
+### 返回手势（播放页不是导航目的地）
+
+播放页是 `BottomSheetPlayer` 铺在页面上的一层 sheet，不在导航栈里。返回靠 `BottomSheet` 内注册的 `BackHandler`，条件原来是
+
+```kotlin
+if (!state.isCollapsed && !state.isDismissed) BackHandler(onBack = ::collapseSoft)
+```
+
+`isCollapsed` 是像素判定（`abs(anchor - offset) < 0.5f`）。展开动画刚起步时 offset 还贴着收起锚点，那一刻没有任何 back 回调，事件直接落到 Activity 被 `finish` —— 根 tab 的栈只有一层，所以表现为「有时候返回直接把软件关掉」。另外平板 / 手机横屏的 `TabletPlayerContent` 只在「面板不是歌词」或「详情可见」时拦截，封面态同样漏。
+
+现在的规则：
+
+- `BottomSheetState.isOpen` 用**意图态**判定：`isTargetExpanded || (!isAt(Collapsed) && !isAt(Dismissed))`。展开动画一开始目标就是 Expanded，不会再漏。
+- `PhoneApp` / `TabletApp` 顶层各加一条兜底 `BackHandler`，顺序是：**收起播放页 → 回「推荐」首页 → 交给系统**。`enabled` 只在「播放页打开」或「停在非首页的主 tab」时为真，详情页仍然交给 NavHost pop。
+- `AppleMusicPlayer` 的面板返回改用 `state.isOpen && detailsVisible`，语义是「歌词/评论/队列 → 封面页」，退一层再收起。
+- 优先级靠 composition 顺序：顶层的兜底先注册（优先级低），搜索框、sheet 内部的回调先消费，不会抢掉它们。
+
+### 自定义音源宿主（`LxRuntime`）
+
+导入和播放都卡 15 秒超时的根因：脚本在 `inited` 之后会挂面板校验、IP 探测和 55 秒轮询，而 `setTimeout` 原先走 `__meiDelay`（async binding）。quickjs-kt 的 `evaluate()` 只在「结果不 pending 且没有活跃 async job」时返回，长轮询让初始化永远不返回。
+
+现在的结构：
+
+- `preload.js` 的 `setTimeout` 只把回调交给宿主 `__meiSchedule(id, ms)`，**同步返回**；到点由宿主 `js.evaluate("__meiHost.fireTimer(id)")` 投递。定时器不再计入 async job。
+- `LxScriptStore.runtime()` 改成单例，`LxRuntime` 按 `script.id + code hash` 缓存已初始化的实例，`use()` 直接复用；超过 2 个按最久未用关闭，正在使用的实例（`busy`）不关；空闲 10 分钟自动关闭，顺带停掉脚本自己的轮询。
+- 初始化阶段把 `LxHttpTransport.requestTimeoutCapMillis` 压到 3.5 秒，让面板/IP 探测快速失败；初始化成功后恢复 10 秒。
+- 初始化超时 20 秒（原 15 秒）。`TimeoutCancellationException` 会丢弃实例重建，避免僵死实例污染下一次调用。
+
+### 注意
+
+- `__meiDelay` binding 已删除，改成 `__meiSchedule` / `__meiClearTimer` + `__meiHost.fireTimer`。改 `preload.js` 时两边要同步。
+- 脚本实例常驻意味着它自己的心跳/上报会真的持续跑（空闲 10 分钟后才停）。这是脚本原本的行为，不是我们额外加的。

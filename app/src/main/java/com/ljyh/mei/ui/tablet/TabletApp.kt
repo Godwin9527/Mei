@@ -1,5 +1,6 @@
 package com.ljyh.mei.ui.tablet
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -45,11 +46,13 @@ import com.ljyh.mei.ui.app.MeiAppState
 import com.ljyh.mei.ui.app.collapsedPlayerBound
 import com.ljyh.mei.ui.component.glass.LocalMeiGlassEnabled
 import com.ljyh.mei.ui.component.glass.LocalMeiHazeState
+import com.ljyh.mei.ui.component.navigation.isMainDestination
 import com.ljyh.mei.ui.component.player.state.SyncPlayerSheetVisibility
 import com.ljyh.mei.ui.component.sheet.rememberBottomSheetState
 import com.ljyh.mei.ui.local.LocalPlayerAwareWindowInsets
 import com.ljyh.mei.ui.motion.PageNavigationMotion
 import com.ljyh.mei.ui.motion.PlayerMotionSpec
+import com.ljyh.mei.ui.screen.Index
 import com.ljyh.mei.ui.screen.Screen
 import com.ljyh.mei.ui.screen.search.SearchType
 import com.ljyh.mei.ui.tablet.component.TabletBottomBar
@@ -99,6 +102,15 @@ internal fun TabletApp(appState: MeiAppState, pageMotion: PageNavigationMotion) 
             savedAnchor = appState.playerSheetAnchor,
         )
         SyncPlayerSheetVisibility(appState.playerConnection, sheet)
+
+        // 与手机端同一条兜底：播放页不在导航栈里，返回先收起它，
+        // 再回到「推荐」首页，最后才交给系统退出。
+        val playerOpen = sheet.isOpen
+        val onMainTab = route.isMainDestination()
+        BackHandler(enabled = playerOpen || (onMainTab && route != Screen.Home.route)) {
+            if (playerOpen) sheet.collapseSoft()
+            else appState.selectMainDestination(Index.Home)
+        }
         val expansionOrigin = expansionState.originInHost(hostOrigin, windowSize)
             ?.takeIf { !searchActive && metadata != null && sheet.revealProgress >= 1f }
         val ownMini = expansionOrigin != null && (sheet.isCollapsed || sheet.progress > 0f)
