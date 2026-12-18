@@ -49,13 +49,19 @@ class PlaybackMemorySettingsViewModel @Inject constructor(
         viewModelScope.launch {
             _state.value = _state.value.copy(loading = true, error = null)
             val radiosResult = podcastRepository.subscribedRadios()
-            val radios = (radiosResult as? Resource.Success)?.data.orEmpty()
-                .filter { it.id > 0 }
-                .map { it.id to it.name.ifBlank { "播客 ${it.id}" } }
+            val radios = when (radiosResult) {
+                is Resource.Success -> radiosResult.data
+                    .filter { it.id > 0 }
+                    .map { it.id to it.name.ifBlank { "播客 ${it.id}" } }
+                else -> emptyList()
+            }
             val uid = context.dataStore.data.first()[UserIdKey].orEmpty()
             val playlists = if (uid.isNotBlank()) {
-                (userRepository.getUserPlaylist(uid, 100) as? Resource.Success)?.data?.playlists.orEmpty()
-                    .map { it.id to it.name.ifBlank { "歌单 ${it.id}" } }
+                when (val playlistResult = userRepository.getUserPlaylist(uid, 100)) {
+                    is Resource.Success -> playlistResult.data.playlists
+                        .map { it.id to it.name.ifBlank { "歌单 ${it.id}" } }
+                    else -> emptyList()
+                }
             } else emptyList()
             _state.value = UiState(
                 loading = false,
