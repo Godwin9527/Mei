@@ -49,7 +49,7 @@
 - **播客播放保护**：`playback/source/PodcastTrackRegistry.kt` 记录播客歌曲 id（**SharedPreferences 持久化**，`AppContext.onCreate` 调 `install`）；`MediaUriProvider` 对命中项固定 `standard` 音质并跳过 LX／解灰兜底（否则会白等 15 秒）。普通歌曲在目标音质取不到地址时，会再降级试一次 `standard`。
 - **应用内更新**：`data/repository/UpdateRepository.kt` + `ui/screen/update/`，入口在 设置 → 检查更新；安装包下载到 `filesDir/updates`，经 `FileProvider`（authority `${applicationId}.fileprovider`）交给系统安装器；需要 `REQUEST_INSTALL_PACKAGES` 权限。Release 资源名由 `tools/ci/prepare-apks.py` 生成，格式 `Mei_<tag>_<abi>.apk`，更新逻辑按 ABI 匹配。
 - **歌词页控制栏**：`PreferenceKeys.LyricsControlsAutoHideKey`（默认 false）控制是否 3 秒自动收起；点击歌词区域不再切换控制栏，只有上下滑动歌词才切换显隐。
-- **发布**：`versionName` 与 tag 保持一致（当前 2.3.11 / versionCode 16）。推 `v*` 标签触发 `.github/workflows/main.yml` 出包，应用内更新读同一个 Releases 数据。
+- **发布**：`versionName` 与 tag 保持一致（当前 2.3.12 / versionCode 17）。推 `v*` 标签触发 `.github/workflows/main.yml` 出包，应用内更新读同一个 Releases 数据。
 
 ## v2.3.0 起：播客体验与播放记忆
 
@@ -249,3 +249,17 @@ if (!state.isCollapsed && !state.isDismissed) BackHandler(onBack = ::collapseSof
 
 - `__meiDelay` binding 已删除，改成 `__meiSchedule` / `__meiClearTimer` + `__meiHost.fireTimer`。改 `preload.js` 时两边要同步。
 - 脚本实例常驻意味着它自己的心跳/上报会真的持续跑（空闲 10 分钟后才停）。这是脚本原本的行为，不是我们额外加的。
+
+## v2.3.12 起：记忆播放位置按来源配置
+
+普通歌曲以前也被记进 `playback_progress` 并自动续播：是否续播只看 `PlaybackQueueManager.suppressTrackResume`，它默认 false，只有首页歌单/专辑卡片两处硬编码 true；歌单详情（含我喜欢的）、专辑详情、每日推荐、搜索、歌手、最近播放、本地等入口全部默认续播。而且这个状态不落盘，重启恢复队列后回到默认 false，快照里的 `positionMs` 也直接把播放器放回原位。播客则本来就由显式 `startPositionMs` / 队列起点 `position` 续播，不依赖该开关。
+
+现在：
+
+- 新增 `playback/PlaybackMemoryPolicy.kt`（`@Singleton`）：DataStore `PlaybackMemoryOverridesKey` 存 JSON `{key: bool}` 覆盖表，只存与默认不同的项。键由 `memoryKeyOf(source)` 生成：歌单 `playlist:<id>`、播客电台 `podcast:<radioId>`（id 空用 `podcast:_`），其余按来源类型一个开关（`album`/`daily`/`search`/`history`/`local`/`artist`/`recommendation`/`recognition`/`radio`/`manual`/`other`）。默认只有 `podcast:` 前缀开启。`isMemoryEnabled(source, mediaId)` 对缺失 source 时用 `PodcastTrackRegistry` 兜底认播客。
+- DB 23→24（`MIGRATION_23_24` 重建表）：`playback_progress` 新增 `sourceKey`（最后写入来源键）。旧行迁移为 `''`。`PlaybackProgressRepository.record(..., sourceKey)`、`clearBySource(key)`；DAO `deleteBySource`。
+- `MusicService`：采样多存 `sampledSource`；`persistProgress` 前判 `isMemoryEnabled`，关闭则不写表也不更新 `RecentPodcastKey` 进度；`resumeFromProgress(item: MediaItem)` 与 `onPlaybackStateChanged` 都直接读策略（设置改完立即生效，不依赖缓存的 suppress）；`restorePlayerState` 按 `currentSource` 决定 `setMediaItems` 的起点位置（关闭→0L），并 `queueManager.applyMemoryPolicy`。
+- `PlaybackQueueManager`：构造多一个 `memoryPolicy`；`playQueue` 在协程里 `awaitLoaded()` 后 `applyMemoryPolicy(queue.source)`；FM 模式固定 `suppressTrackResume = true`。`ListQueue.suppressTrackResume` 字段不再被 `playQueue` 读取，`LibraryPlayback` / `LibraryViewModel` 里的硬编码 true 已删。
+- 播客显式续播：`PodcastDetailScreen` 的 `startPositionMs` 与 `PodcastPlaybackViewModel.buildQueue` 都先查 `podcast:<radioId>` 开关；`PodcastViewModel.setRadioMemoryEnabled` / `setPlaylistMemoryEnabled` 关闭时 `clearBySource + clearFor(当前列表 id)`。
+- UI：设置 → 播放体验 → 记忆播放位置（`Screen.PlaybackMemorySettings` / `PlaybackMemorySettingsScreen` + `PlaybackMemorySettingsViewModel`，分组：播客电台 / 我的歌单 / 其他来源）；歌单详情页更多菜单（`PlaylistContent` 的 `additionalItems`，`PlaylistUiState.memoryEnabled` + `PlaylistActions.onToggleMemory`）与播客电台页菜单（`PodcastDetailScreen`）各有开关。
+- 注意：歌单级「上次播到第几首」（`queue_resume`）不受本策略影响；旧版本留下的普通歌曲进度行 `sourceKey=''` 在设置页关闭某歌单时清不掉，但默认不生效；只有在该歌单页/电台页关闭开关时用已加载曲目 id 兜底清理。
