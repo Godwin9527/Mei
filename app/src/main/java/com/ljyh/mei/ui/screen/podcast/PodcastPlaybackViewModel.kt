@@ -34,6 +34,7 @@ import kotlinx.coroutines.flow.stateIn
 class PodcastPlaybackViewModel @Inject constructor(
     private val repository: PodcastRepository,
     private val progressRepository: PlaybackProgressRepository,
+    private val playbackMemoryPolicy: com.ljyh.mei.playback.PlaybackMemoryPolicy,
 ) : ViewModel() {
 
     /** 正在准备中的单集 songId，界面据此在播放键上转圈。 */
@@ -56,7 +57,8 @@ class PodcastPlaybackViewModel @Inject constructor(
         if (_preparingId.value != null) return null
         _preparingId.value = songId
         return try {
-            val startMs = if (fromMemory) {
+            val memoryEnabled = playbackMemoryPolicy.isKeyEnabled("podcast:${episode.radioId}")
+            val startMs = if (fromMemory && memoryEnabled) {
                 resumePositionOf(songId).coerceIn(0L, Int.MAX_VALUE.toLong()).toInt()
             } else 0
             val programs = loadPrograms(episode.radioId)

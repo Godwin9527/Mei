@@ -19,6 +19,8 @@ data class PlaybackProgress(
     val durationMs: Long,
     val updatedAt: Long,
     val completed: Boolean = false,
+    /** 最后写入这条记录的队列来源键（见 memoryKeyOf）；旧版本迁移过来的行为空串。 */
+    val sourceKey: String = "",
 ) {
     /** 0f..1f 的收听比例，时长未知时按 0 处理。 */
     val fraction: Float

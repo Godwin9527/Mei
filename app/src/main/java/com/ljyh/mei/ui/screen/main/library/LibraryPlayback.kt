@@ -23,9 +23,7 @@ internal fun buildLibraryPlaylistQueue(
         id = "playlist_${detail.id}", title = detail.name,
         source = QueueSource(QueueSource.Type.PLAYLIST, detail.id.toString(), detail.name),
         items = ids.map { id -> id.toString() to metadata[id]?.toMediaItem() },
-        // 歌单只记「哪一首」，不记秒数：整条队列不做单曲续播，
-        // 否则定位到第 8 首之后又会自动跳进那一首的中段。
-        suppressTrackResume = true,
+        // 单曲秒数续播由 PlaybackMemoryPolicy 按歌单开关决定，这里不再硬编码抑制。
     )
     val mediaId = resume?.mediaId?.takeIf { it.isNotBlank() } ?: return queue
     return queue.startingAt(mediaId) ?: queue

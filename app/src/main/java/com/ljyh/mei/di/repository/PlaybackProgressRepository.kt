@@ -32,7 +32,12 @@ class PlaybackProgressRepository @Inject constructor(
      * 播客列表与播放队列就分不清「听完了」和「一次没点过」，两处都会显示成未播放。
      * 重听时位置从 0 重新累计，`completed` 自然被覆盖回 false。
      */
-    suspend fun record(songId: String, positionMs: Long, durationMs: Long) {
+    suspend fun record(
+        songId: String,
+        positionMs: Long,
+        durationMs: Long,
+        sourceKey: String = "",
+    ) {
         if (songId.isBlank() || positionMs <= 0L) return
         val completed = PlaybackProgressPolicy.isCompleted(positionMs, durationMs)
         // 只听了零点几秒又拿不到时长，没必要留痕。
@@ -47,6 +52,7 @@ class PlaybackProgressRepository @Inject constructor(
                 durationMs = storedDuration,
                 updatedAt = System.currentTimeMillis(),
                 completed = completed,
+                sourceKey = sourceKey,
             )
         )
     }
@@ -66,6 +72,11 @@ class PlaybackProgressRepository @Inject constructor(
     suspend fun clearFor(songIds: Collection<String>) {
         val ids = songIds.filter { it.isNotBlank() }
         if (ids.isNotEmpty()) dao.deleteByIds(ids)
+    }
+
+    /** 关闭某个歌单 / 电台 / 来源的记忆时，清掉最后来自它的那些记录。 */
+    suspend fun clearBySource(sourceKey: String) {
+        if (sourceKey.isNotBlank()) dao.deleteBySource(sourceKey)
     }
 }
 

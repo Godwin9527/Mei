@@ -134,6 +134,9 @@ interface PlaybackProgressDao {
     @Query("DELETE FROM playback_progress WHERE songId IN (:songIds)")
     suspend fun deleteByIds(songIds: List<String>)
 
+    @Query("DELETE FROM playback_progress WHERE sourceKey = :sourceKey")
+    suspend fun deleteBySource(sourceKey: String)
+
     @Query("DELETE FROM playback_progress")
     suspend fun clear()
 }

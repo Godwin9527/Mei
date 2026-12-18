@@ -61,8 +61,28 @@ data class PodcastProgramsUiState(
 class PodcastViewModel @Inject constructor(
     private val repository: PodcastRepository,
     private val progressRepository: PlaybackProgressRepository,
+    private val playbackMemoryPolicy: com.ljyh.mei.playback.PlaybackMemoryPolicy,
     @ApplicationContext private val context: Context,
 ) : ViewModel() {
+
+    /** 记忆开关的覆盖表，界面收集它以便开关切换后立即重组。 */
+    val memoryOverrides: StateFlow<Map<String, Boolean>> = playbackMemoryPolicy.overrides
+
+    fun isRadioMemoryEnabled(id: Long): Boolean =
+        playbackMemoryPolicy.isKeyEnabled("podcast:$id")
+
+    /** 切换本电台的「记忆播放位置」；关闭时清掉该电台已有进度。 */
+    fun setRadioMemoryEnabled(id: Long, enabled: Boolean) {
+        if (id <= 0) return
+        viewModelScope.launch {
+            playbackMemoryPolicy.setEnabled("podcast:$id", enabled)
+            if (!enabled) {
+                progressRepository.clearBySource("podcast:$id")
+                val ids = rawPrograms.mapNotNull { it.mainSong?.id?.takeIf { song -> song > 0 }?.toString() }
+                if (ids.isNotEmpty()) progressRepository.clearFor(ids)
+            }
+        }
+    }
 
     private val _radios = MutableStateFlow<Resource<List<DjRadio>>>(Resource.Loading)
     val radios: StateFlow<Resource<List<DjRadio>>> = _radios.asStateFlow()

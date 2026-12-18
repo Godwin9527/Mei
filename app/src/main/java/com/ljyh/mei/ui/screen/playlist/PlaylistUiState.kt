@@ -30,6 +30,8 @@ internal data class PlaylistUiState(
     val isPlaylistSearchActive: Boolean = false,
     val reorderItems: List<PlaylistOrderItem>? = null,
     val reorderSaving: Boolean = false,
+    /** 本歌单是否开启「记忆播放位置」，控制更多菜单里的开关文案。 */
+    val memoryEnabled: Boolean = false,
 )
 
 /** Entry-owned intents, including menu operations; layouts only invoke them. */
@@ -46,6 +48,7 @@ internal data class PlaylistActions(
     val onPlaylistSearchActiveChange: (Boolean) -> Unit = {},
     val onMoveTrack: (Int, Int) -> Unit = { _, _ -> },
     val onReorderFinished: () -> Unit = {},
+    val onToggleMemory: () -> Unit = {},
 )
 
 /** Layout input supplied by the shared chrome, including one list state and menu anchor handling. */

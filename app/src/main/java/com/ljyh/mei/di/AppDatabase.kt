@@ -41,7 +41,7 @@ import com.ljyh.mei.di.dao.SongDao
         CachedLyric::class, DownloadTask::class, PlaylistSongCrossRef::class, PlaybackProgress::class,
         QueueResume::class,
     ],
-    version = 23
+    version = 24
 )
 @TypeConverters(Converters::class)
 abstract class AppDatabase : RoomDatabase() {
@@ -268,6 +268,33 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_23_24 = object : Migration(23, 24) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                // 记录每条进度最后来自哪个歌单 / 电台，关闭某个集合的记忆时只清它的数据。
+                // 同样走重建表，新列不带 DEFAULT，与实体定义一致。旧行 sourceKey 留空串：
+                // 它们按新策略默认不再续播（普通歌曲），播客旧进度仍可显示已听标记。
+                db.execSQL("""
+                    CREATE TABLE IF NOT EXISTS `playback_progress_new` (
+                        `songId` TEXT NOT NULL,
+                        `positionMs` INTEGER NOT NULL,
+                        `durationMs` INTEGER NOT NULL,
+                        `updatedAt` INTEGER NOT NULL,
+                        `completed` INTEGER NOT NULL,
+                        `sourceKey` TEXT NOT NULL,
+                        PRIMARY KEY(`songId`)
+                    )
+                """.trimIndent())
+                db.execSQL("""
+                    INSERT INTO `playback_progress_new`
+                        (`songId`, `positionMs`, `durationMs`, `updatedAt`, `completed`, `sourceKey`)
+                    SELECT `songId`, `positionMs`, `durationMs`, `updatedAt`, `completed`, ''
+                    FROM `playback_progress`
+                """.trimIndent())
+                db.execSQL("DROP TABLE `playback_progress`")
+                db.execSQL("ALTER TABLE `playback_progress_new` RENAME TO `playback_progress`")
+            }
+        }
+
         @Volatile
         private var INSTANCE: AppDatabase? = null
 
@@ -277,7 +304,7 @@ abstract class AppDatabase : RoomDatabase() {
                     context.applicationContext,
                     AppDatabase::class.java,
                     "app_database"
-                ).addMigrations(MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11, MIGRATION_11_12, MIGRATION_12_13, MIGRATION_13_14, MIGRATION_14_15, MIGRATION_15_16, MIGRATION_16_17, MIGRATION_17_18, MIGRATION_18_19, MIGRATION_19_20, MIGRATION_20_21, MIGRATION_21_22, MIGRATION_22_23)
+                ).addMigrations(MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11, MIGRATION_11_12, MIGRATION_12_13, MIGRATION_13_14, MIGRATION_14_15, MIGRATION_15_16, MIGRATION_16_17, MIGRATION_17_18, MIGRATION_18_19, MIGRATION_19_20, MIGRATION_20_21, MIGRATION_21_22, MIGRATION_22_23, MIGRATION_23_24)
                     .build()
                     .also { INSTANCE = it }
             }

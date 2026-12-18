@@ -15,6 +15,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.Bookmark
 import androidx.compose.material.icons.rounded.HideSource
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.HighQuality
@@ -179,6 +180,12 @@ fun PlaySettingScreen(
                     icon = { Icon(Icons.Rounded.HideSource, null) },
                     checked = noAudioSource,
                     onCheckedChange = onNoAudioSourceChange
+                )
+                PreferenceEntry(
+                    title = { Text("记忆播放位置") },
+                    description = "选择哪些歌单与电台记录播放进度；默认仅播客开启",
+                    icon = { Icon(Icons.Rounded.Bookmark, null) },
+                    onClick = { Screen.PlaybackMemorySettings.navigate(navController) },
                 )
                 PreferenceEntry(
                     title = { Text("清除全部播放记忆") },

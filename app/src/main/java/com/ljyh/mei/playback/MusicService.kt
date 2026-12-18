@@ -231,6 +231,9 @@ class MusicService : MediaLibraryService(),
     lateinit var progressRepository: com.ljyh.mei.di.repository.PlaybackProgressRepository
 
     @Inject
+    lateinit var playbackMemoryPolicy: PlaybackMemoryPolicy
+
+    @Inject
     lateinit var queueResumeRepository: com.ljyh.mei.di.repository.QueueResumeRepository
 
     @Inject
@@ -242,6 +245,7 @@ class MusicService : MediaLibraryService(),
     private var sampledPositionMs: Long = 0L
     private var sampledDurationMs: Long = 0L
     private var sampledIsPodcast = false
+    private var sampledSource: QueueSource? = null
 
     /** 上次真正写进库的位置，用来跳过暂停时的重复写入。 */
     private var persistedMediaId: String? = null
@@ -517,7 +521,7 @@ class MusicService : MediaLibraryService(),
         scope.launch { playModeStore.load() }
 
         // The manager must exist before restored items publish timeline events.
-        queueManager = PlaybackQueueManager(player, apiService, weApiService, scope, playModeStore)
+        queueManager = PlaybackQueueManager(player, apiService, weApiService, scope, playModeStore, playbackMemoryPolicy)
         restorePlayerState()
         scope.launch {
             while (isActive) {
@@ -536,12 +540,20 @@ class MusicService : MediaLibraryService(),
     private fun restorePlayerState() {
         scope.launch {
             try {
+                playbackMemoryPolicy.awaitLoaded()
                 val preferences = context.dataStore.data.firstOrNull() ?: return@launch
                 val snapshot = PlaybackQueueSnapshotCodec.decode(preferences[LastPlaybackQueueKey])
                 // A user action made while the service was starting takes precedence over the snapshot.
                 val playerWasEmpty = player.mediaItemCount == 0
                 if (playerWasEmpty && snapshot != null) {
                     queueManager.isFmMode = snapshot.isFmMode
+                    // 关闭记忆的队列重启后保留队列与当前曲目，但位置归零从头播。
+                    val currentSource = snapshot.entries?.getOrNull(snapshot.currentIndex)?.source
+                    val memoryEnabled = playbackMemoryPolicy.isMemoryEnabled(
+                        currentSource,
+                        snapshot.ids.getOrNull(snapshot.currentIndex),
+                    )
+                    queueManager.applyMemoryPolicy(currentSource)
                     // 播客的 mainSong.id 在 /song/detail 里查不到标题与封面，只靠占位符
                     // 补全会留下一堆「只有时长」的空行，所以优先用快照里的节目元数据重建。
                     val podcastById = snapshot.podcasts?.associateBy { it.id }.orEmpty()
@@ -558,7 +570,11 @@ class MusicService : MediaLibraryService(),
                         val entry = snapshot.entries?.getOrNull(index)
                         item.withQueueEntry(entry?.source, entry?.entryId ?: java.util.UUID.randomUUID().toString())
                     }
-                    player.setMediaItems(items, snapshot.currentIndex, snapshot.positionMs)
+                    player.setMediaItems(
+                        items,
+                        snapshot.currentIndex,
+                        if (memoryEnabled) snapshot.positionMs else 0L,
+                    )
                     player.playWhenReady = false
                     player.prepare()
                     currentMediaMetadata.value = player.currentMetadata
@@ -615,20 +631,22 @@ class MusicService : MediaLibraryService(),
             ?: metaDuration.takeIf { it > 0L }
             ?: player.duration.takeIf { it > 0L }
             ?: 0L
-        val isPodcast = item.queueSource?.type == QueueSource.Type.PODCAST ||
+        val source = item.queueSource
+        val isPodcast = source?.type == QueueSource.Type.PODCAST ||
             PodcastTrackRegistry.contains(id)
         val previousId = sampledMediaId
         if (previousId != null && previousId != id) {
-            persistProgress(previousId, sampledPositionMs, sampledDurationMs, sampledIsPodcast)
+            persistProgress(previousId, sampledPositionMs, sampledDurationMs, sampledIsPodcast, sampledSource)
         }
         sampledMediaId = id
         sampledPositionMs = position
         sampledDurationMs = duration
         sampledIsPodcast = isPodcast
+        sampledSource = source
         // 每秒校验一次续播是否真的落地，比等 5 秒的落库节拍更早发现问题。
         if (position > 0) verifyPendingResume(id, position)
         if (persist && position > 0) {
-            persistProgress(id, position, duration, isPodcast)
+            persistProgress(id, position, duration, isPodcast, source)
         }
     }
 
@@ -670,8 +688,11 @@ class MusicService : MediaLibraryService(),
         positionMs: Long,
         durationMs: Long,
         isPodcast: Boolean = false,
+        source: QueueSource? = null,
     ) {
         if (id.isBlank() || positionMs <= 0) return
+        // 未开启「记忆播放位置」的来源（默认所有非播客歌单）不写进度，也不更新播客卡片进度。
+        if (!playbackMemoryPolicy.isMemoryEnabled(source, id)) return
         // 刚切过来、续播还没跑到时，别让采样把旧记录覆盖成「刚开播几秒」。
         if (id == resumeGuardId && SystemClock.elapsedRealtime() < resumeGuardUntilElapsed) return
         if (isPodcast) {
@@ -681,9 +702,10 @@ class MusicService : MediaLibraryService(),
         if (id == persistedMediaId && positionMs == persistedPositionMs) return
         persistedMediaId = id
         persistedPositionMs = positionMs
+        val sourceKey = memoryKeyOf(source).orEmpty()
         scope.launch {
             try {
-                progressRepository.record(id, positionMs, durationMs)
+                progressRepository.record(id, positionMs, durationMs, sourceKey)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -693,8 +715,12 @@ class MusicService : MediaLibraryService(),
     }
 
     /** 切到某曲目后，若有上次未听完的进度则跳过去并提示一次。 */
-    private fun resumeFromProgress(mediaId: String) {
+    private fun resumeFromProgress(item: MediaItem) {
+        val mediaId = item.mediaId
         if (mediaId.isBlank()) return
+        // 只有开启「记忆播放位置」的队列才允许跳进中段；默认仅播客电台。
+        // 直接读策略而不是缓存的 suppressTrackResume，设置页改完立即生效。
+        if (!playbackMemoryPolicy.isMemoryEnabled(item.queueSource, mediaId)) return
         scope.launch {
             try {
                 // 恢复队列时位置来自快照，比进度表还准，别再被它拖回几秒。
@@ -1146,10 +1172,15 @@ class MusicService : MediaLibraryService(),
         progressSampleJob?.cancel()
         if (!restoringQueue) {
             val progressId = sampledMediaId
-            if (progressId != null && sampledPositionMs > 0) {
+            if (progressId != null && sampledPositionMs > 0 &&
+                playbackMemoryPolicy.isMemoryEnabled(sampledSource, progressId)
+            ) {
+                val sourceKey = memoryKeyOf(sampledSource).orEmpty()
                 runBlocking {
                     runCatching {
-                        progressRepository.record(progressId, sampledPositionMs, sampledDurationMs)
+                        progressRepository.record(
+                            progressId, sampledPositionMs, sampledDurationMs, sourceKey,
+                        )
                     }
                 }
             }
@@ -1337,12 +1368,12 @@ class MusicService : MediaLibraryService(),
         if (resumeCheckedAtReady) return
         resumeCheckedAtReady = true
         val item = player.currentMediaItem ?: return
-        if (queueManager.suppressTrackResume) {
+        if (!playbackMemoryPolicy.isMemoryEnabled(item.queueSource, item.mediaId)) {
             clearPendingResume()
             return
         }
         if (player.currentPosition <= RESUME_SLACK_MS) {
-            resumeFromProgress(item.mediaId)
+            resumeFromProgress(item)
         } else {
             clearPendingResume()
         }
@@ -1366,7 +1397,7 @@ class MusicService : MediaLibraryService(),
             sampleProgress(persist = false)
             // 歌单级记忆只承诺「从第 8 首开始」，整条队列不再做单曲秒数续播；
             // 播客队列不抑制，集内进度正是它要的。
-            if (!queueManager.suppressTrackResume) resumeFromProgress(mediaItem.mediaId)
+            resumeFromProgress(mediaItem)
             recordRecentPodcast(mediaItem)
             recordQueueResume(mediaItem)
         }

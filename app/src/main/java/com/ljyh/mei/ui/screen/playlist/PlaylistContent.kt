@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.History
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
@@ -245,14 +246,23 @@ private fun PlaylistMoreButton(
                 actions.onPlaylistSearchActiveChange(active)
             }
         },
-        additionalItems = if (includeHeaderActions && state.playlistId > 0L) { dismiss ->
-            MeiMenuItem(state.headerActionLabel, state.headerActionIcon) {
-                dismiss()
-                actions.onHeaderAction()
+        additionalItems = if (state.playlistId > 0L) { dismiss ->
+            if (includeHeaderActions) {
+                MeiMenuItem(state.headerActionLabel, state.headerActionIcon) {
+                    dismiss()
+                    actions.onHeaderAction()
+                }
+                MeiMenuItem("下载歌单", Icons.Rounded.Download) {
+                    dismiss()
+                    actions.onDownload()
+                }
             }
-            MeiMenuItem("下载歌单", Icons.Rounded.Download) {
+            MeiMenuItem(
+                if (state.memoryEnabled) "关闭记忆播放位置" else "开启记忆播放位置",
+                Icons.Rounded.History,
+            ) {
                 dismiss()
-                actions.onDownload()
+                actions.onToggleMemory()
             }
         } else null,
     )

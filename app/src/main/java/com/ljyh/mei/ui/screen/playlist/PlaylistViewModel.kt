@@ -48,7 +48,26 @@ class PlaylistViewModel @Inject constructor(
     private val userRepository: UserRepository,
     private val likedSongsRepository: LikedSongsRepository,
     private val localPlaylistRepository: com.ljyh.mei.di.repository.LocalPlaylistRepository,
+    private val playbackMemoryPolicy: com.ljyh.mei.playback.PlaybackMemoryPolicy,
+    private val progressRepository: com.ljyh.mei.di.repository.PlaybackProgressRepository,
 ) : ViewModel() {
+    /** 记忆开关覆盖表，界面收集它，切换后开关文案立即更新。 */
+    val memoryOverrides: StateFlow<Map<String, Boolean>> = playbackMemoryPolicy.overrides
+
+    fun isPlaylistMemoryEnabled(playlistId: Long): Boolean =
+        playbackMemoryPolicy.isKeyEnabled("playlist:$playlistId")
+
+    /** 切换本歌单的「记忆播放位置」；关闭时立即清掉该歌单曲目的已有进度。 */
+    fun setPlaylistMemoryEnabled(playlistId: Long, enabled: Boolean, songIds: List<String>) {
+        if (playlistId <= 0) return
+        viewModelScope.launch {
+            playbackMemoryPolicy.setEnabled("playlist:$playlistId", enabled)
+            if (!enabled) {
+                progressRepository.clearBySource("playlist:$playlistId")
+                if (songIds.isNotEmpty()) progressRepository.clearFor(songIds)
+            }
+        }
+    }
     val searchQuery = savedState.getStateFlow("playlist_search_query", "")
     val searchActive = savedState.getStateFlow("playlist_search_active", false)
     fun setSearchQuery(query: String) { savedState["playlist_search_query"] = query }

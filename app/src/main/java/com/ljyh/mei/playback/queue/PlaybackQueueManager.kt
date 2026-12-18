@@ -47,6 +47,7 @@ class PlaybackQueueManager(
     private val weApiService: WeApiService,
     private val scope: CoroutineScope,
     private val playModeStore: com.ljyh.mei.playback.PlayModeMemoryStore,
+    private val memoryPolicy: com.ljyh.mei.playback.PlaybackMemoryPolicy,
 ) : Player.Listener {
 
     private val TAG = "QueueManager"
@@ -54,12 +55,17 @@ class PlaybackQueueManager(
     private val loadingIds = ConcurrentHashMap.newKeySet<String>()
 
     /**
-     * 当前队列是否抑制「单曲秒数续播」。由 [playQueue] 传入的队列决定，
-     * 播客队列为 false（集内进度就是它要的），歌单/专辑队列为 true。
+     * 当前队列是否抑制「单曲秒数续播」。统一由 [memoryPolicy] 按队列来源推导：
+     * 该歌单 / 电台未开启「记忆播放位置」时抑制，开启时允许续播。
      */
     @Volatile
-    var suppressTrackResume: Boolean = false
+    var suppressTrackResume: Boolean = true
         private set
+
+    /** 按来源重新评估是否允许单曲续播（队列切换、恢复快照时调用）。 */
+    fun applyMemoryPolicy(source: QueueSource?) {
+        suppressTrackResume = !memoryPolicy.isMemoryEnabled(source)
+    }
 
     /** 电台 id → (可播 id → 节目元数据)，只用节目表补一回。 */
     private val podcastProgramCache = ConcurrentHashMap<Long, Map<String, MediaMetadata>>()
@@ -77,6 +83,7 @@ class PlaybackQueueManager(
     fun startFmMode(seedItem: MediaItem) {
         scope.launch(Dispatchers.Main) {
             isFmMode = true
+            suppressTrackResume = true
             _queueState.value = QueueState.Loading("私人 FM")
 
             // 1. 准备播放器环境
@@ -101,6 +108,7 @@ class PlaybackQueueManager(
         scope.launch(Dispatchers.Main) {
             if (seedId == null) {
                 isFmMode = true
+                suppressTrackResume = true
                 fetchAndAppendFmRecommendations()
             } else {
                 // 先加载这首歌的详情，再调用上面的方法
@@ -110,6 +118,7 @@ class PlaybackQueueManager(
                 } else {
                     // 如果加载失败，降级处理：直接进入普通 FM
                     isFmMode = true
+                    suppressTrackResume = true
                     fetchAndAppendFmRecommendations()
                 }
             }
@@ -181,9 +190,10 @@ class PlaybackQueueManager(
         playWhenReady: Boolean = true,
     ) {
         isFmMode = false
-        suppressTrackResume = queue.suppressTrackResume
         scope.launch(Dispatchers.Main) {
             try {
+                memoryPolicy.awaitLoaded()
+                applyMemoryPolicy(queue.source)
                 _queueState.value = QueueState.Loading(queue.title ?: "加载中")
 
                 val status = queue.getInitialStatus()

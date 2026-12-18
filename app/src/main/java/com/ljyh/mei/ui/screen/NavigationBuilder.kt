@@ -39,6 +39,7 @@ import com.ljyh.mei.ui.screen.setting.DownloadSettingScreen
 import com.ljyh.mei.ui.screen.setting.CacheSettingsScreen
 import com.ljyh.mei.ui.screen.setting.UsbExclusiveSettingsScreen
 import com.ljyh.mei.ui.screen.setting.PlaySettingScreen
+import com.ljyh.mei.ui.screen.setting.PlaybackMemorySettingsScreen
 import com.ljyh.mei.ui.screen.setting.EqualizerSettingScreen
 import com.ljyh.mei.ui.screen.setting.ReverbSettingScreen
 import com.ljyh.mei.ui.screen.setting.LxSourcesScreen
@@ -157,6 +158,10 @@ internal fun NavGraphBuilder.navigationBuilder(
     }
     pageDestination(Screen.PlaySettings.route){
         PlaySettingScreen(scrollBehavior)
+    }
+
+    pageDestination(Screen.PlaybackMemorySettings.route) {
+        PlaybackMemorySettingsScreen()
     }
 
     pageDestination(Screen.DeveloperSettings.route) {

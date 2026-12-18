@@ -74,6 +74,8 @@ fun PlaylistScreen(
         }
     }
     val removedTrackIds by viewModel.removedTrackIds.collectAsState()
+    val memoryOverrides by viewModel.memoryOverrides.collectAsState()
+    val memoryEnabled = memoryOverrides["playlist:$id"] ?: viewModel.isPlaylistMemoryEnabled(id)
     val subscriberState by viewModel.subscribePlaylist.collectAsState()
     val unSubscriberState by viewModel.unSubscribePlaylist.collectAsState()
 
@@ -217,6 +219,7 @@ fun PlaylistScreen(
                     ?.let { trackId -> allPairs.indexOfFirst { it.first == trackId.toString() } }
                     ?.takeIf { it >= 0 }
                     ?: 0
+                // 单曲秒数续播由 PlaybackMemoryPolicy 按歌单开关决定。
             )
         }
         return null
@@ -277,6 +280,7 @@ fun PlaylistScreen(
                     uiData.isCreator && !isPreparingOrder
                 },
                 reorderSaving = isSavingOrder,
+                memoryEnabled = memoryEnabled,
             ),
             actions = PlaylistActions(
                 onOverlayChange = { overlay = it },
@@ -315,6 +319,13 @@ fun PlaylistScreen(
                 onPlaylistSearchActiveChange = viewModel::setSearchActive,
                 onMoveTrack = viewModel.orderEditor::move,
                 onReorderFinished = viewModel.orderEditor::finish,
+                onToggleMemory = {
+                    val songIds = (
+                        currentDetail?.trackIds.orEmpty().map { it.toString() } +
+                            uiData.tracks.map { it.id.toString() }
+                        ).distinct()
+                    viewModel.setPlaylistMemoryEnabled(id, !memoryEnabled, songIds)
+                },
             ),
         )
     }

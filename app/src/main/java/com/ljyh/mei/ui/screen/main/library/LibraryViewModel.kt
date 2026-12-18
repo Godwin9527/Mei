@@ -459,7 +459,7 @@ class LibraryViewModel internal constructor(
                             album.name,
                         ),
                         items = songs.map { song -> song.id.toString() to song.toMediaItem() },
-                        suppressTrackResume = true,
+                        // 单曲秒数续播由 PlaybackMemoryPolicy 按来源开关决定，这里不再硬编码抑制。
                     )
                     val mediaId = if (fromMemory) resumeOf("album:$id")?.mediaId else null
                     Resource.Success(

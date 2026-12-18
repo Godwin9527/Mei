@@ -116,6 +116,12 @@ val LibraryPinnedKey = stringPreferencesKey("library.pinned")
 /** 按队列来源记忆的播放模式，JSON：{"playlist:123":{"shuffle":true,"repeat":1}} */
 val PlayModeMemoryKey = stringPreferencesKey("playback.modeMemory")
 
+/**
+ * 哪些歌单 / 电台 / 来源开启「记忆播放位置」，JSON：{"playlist:123":true,"podcast:45":false}。
+ * 只存与默认值不同的项：播客默认开启，其余来源默认关闭。
+ */
+val PlaybackMemoryOverridesKey = stringPreferencesKey("playback.memoryOverrides")
+
 val KeepPlayerScreenOnKey = booleanPreferencesKey("keepPlayerScreenOn")
 val NoAudioSourceKey = booleanPreferencesKey("noAudioSource")
 val SmartTransitionEnabledKey = booleanPreferencesKey("smartTransition.enabled")
